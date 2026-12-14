@@ -1,0 +1,283 @@
+import asyncio
+import hashlib
+import json
+import re
+import sqlite3
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Literal
+
+import feedparser
+import numpy as np
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from ollama import chat, embed
+from pydantic import BaseModel, Field
+from fastapi.staticfiles import StaticFiles
+
+DB_PATH = "noticias.db"
+MODELO_LLM = "qwen2.5:7b"
+MODELO_EMBED = "nomic-embed-text"
+INTERVALO_COLETA_SEGUNDOS = 1800  # 30 minutos
+LIMIAR_SIMILARIDADE = 0.78
+
+FEEDS = [
+    {"nome": "G1", "peso": 0.90, "url": "https://g1.globo.com/rss/g1/"},
+    {"nome": "Agência Brasil", "peso": 0.95, "url": "https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml"},
+    {"nome": "BBC Brasil", "peso": 0.95, "url": "https://feeds.bbci.co.uk/portuguese/rss.xml"},
+    {"nome": "CNN Brasil", "peso": 0.85, "url": "https://www.cnnbrasil.com.br/feed/"},
+    {"nome": "UOL Notícias", "peso": 0.85, "url": "https://rss.uol.com.br/feed/noticias.xml"},
+]
+
+
+class AnaliseConfiabilidade(BaseModel):
+    manchete_consolidada: str = Field(description="Resumo neutro e objetivo do fato.")
+    nivel_confiabilidade: int = Field(ge=0, le=100)
+    classificacao: Literal[
+        "Alta confiabilidade",
+        "Confiabilidade moderada",
+        "Baixa confiabilidade / Fonte única",
+        "Suspeita de desinformação",
+    ]
+    fontes_confirmadas: list[str]
+    contradicoes_encontradas: str
+    sinais_alerta: list[str]
+    justificativa: str
+
+
+def init_db():
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS noticias_analisadas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                evento_hash TEXT UNIQUE,
+                manchete TEXT,
+                nivel_confiabilidade INTEGER,
+                classificacao TEXT,
+                fontes_json TEXT,
+                contradicoes TEXT,
+                sinais_alerta_json TEXT,
+                justificativa TEXT,
+                links_json TEXT,
+                criado_em TEXT
+            )
+        """)
+
+
+def evento_ja_processado(evento_hash: str) -> bool:
+    with sqlite3.connect(DB_PATH) as conn:
+        cur = conn.execute(
+            "SELECT 1 FROM noticias_analisadas WHERE evento_hash = ?", (evento_hash,)
+        )
+        return cur.fetchone() is not None
+
+
+def salvar_analise(evento_hash: str, dados: dict):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO noticias_analisadas (
+                evento_hash, manchete, nivel_confiabilidade, classificacao,
+                fontes_json, contradicoes, sinais_alerta_json, justificativa,
+                links_json, criado_em
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                evento_hash,
+                dados["manchete_consolidada"],
+                dados["nivel_confiabilidade"],
+                dados["classificacao"],
+                json.dumps(dados["fontes_confirmadas"], ensure_ascii=False),
+                dados["contradicoes_encontradas"],
+                json.dumps(dados["sinais_alerta"], ensure_ascii=False),
+                dados["justificativa"],
+                json.dumps(dados["links"], ensure_ascii=False),
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+
+
+def similaridade_cosseno(v1: list[float], v2: list[float]) -> float:
+    a = np.array(v1, dtype=np.float32)
+    b = np.array(v2, dtype=np.float32)
+    denom = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(np.dot(a, b) / denom) if denom > 0 else 0.0
+
+
+def coletar_e_vetorizar(limite_por_feed: int = 10) -> list[dict]:
+    itens = []
+    for feed_info in FEEDS:
+        try:
+            parsed = feedparser.parse(feed_info["url"])
+            for entry in parsed.entries[:limite_por_feed]:
+                titulo = entry.get("title", "").strip()
+                resumo = re.sub(r"<[^>]+>", "", entry.get("summary", "")).strip()[:400]
+                if not titulo:
+                    continue
+                itens.append({
+                    "fonte": feed_info["nome"],
+                    "peso_fonte": feed_info["peso"],
+                    "titulo": titulo,
+                    "resumo": resumo,
+                    "link": entry.get("link", ""),
+                })
+        except Exception as e:
+            print(f"[ERRO RSS] {feed_info['nome']}: {e}")
+
+    if not itens:
+        return []
+
+    textos = [f"{item['titulo']}. {item['resumo'][:180]}" for item in itens]
+    resp_embed = embed(model=MODELO_EMBED, input=textos)
+    for item, vetor in zip(itens, resp_embed.embeddings):
+        item["vetor"] = vetor
+
+    return itens
+
+
+def agrupar_semanticamente(noticias: list[dict]) -> list[list[dict]]:
+    clusters = []
+    usadas = set()
+
+    for i, base in enumerate(noticias):
+        if i in usadas:
+            continue
+
+        grupo = [base]
+        usadas.add(i)
+        fontes_no_grupo = {base["fonte"]}
+
+        for j, candidata in enumerate(noticias):
+            if j in usadas or candidata["fonte"] in fontes_no_grupo:
+                continue
+
+            sim = similaridade_cosseno(base["vetor"], candidata["vetor"])
+            if sim >= LIMIAR_SIMILARIDADE:
+                grupo.append(candidata)
+                usadas.add(j)
+                fontes_no_grupo.add(candidata["fonte"])
+
+        clusters.append(grupo)
+
+    clusters.sort(key=len, reverse=True)
+    return clusters
+
+
+def avaliar_grupo(grupo: list[dict]) -> dict:
+    contexto = ""
+    for idx, item in enumerate(grupo, 1):
+        contexto += (
+            f"\n[Fonte {idx}: {item['fonte']} | Peso Editorial: {item['peso_fonte']}]\n"
+            f"Título: {item['titulo']}\n"
+            f"Resumo: {item['resumo']}\n"
+        )
+
+    prompt = f"""
+Você é um analista rigoroso de checagem de fatos (fact-checking).
+Avalie os relatos abaixo sobre um mesmo evento e calcule o nível de confiabilidade.
+
+Critérios de nota:
+- 85 a 100: Confirmado por 3 ou mais fontes confiáveis sem contradições factuais e com tom neutro.
+- 65 a 84: Confirmado por 2 fontes confiáveis sem contradições relevantes.
+- 40 a 64: Apenas 1 fonte reportou (sem corroboração cruzada ainda) ou faltam detalhes essenciais.
+- 0 a 39: Contradições graves entre fontes, tom sensacionalista/clickbait ou ausência de fontes primárias verificáveis.
+
+Relatos:
+{contexto}
+"""
+
+    response = chat(
+        model=MODELO_LLM,
+        messages=[{"role": "user", "content": prompt}],
+        format=AnaliseConfiabilidade.model_json_schema(),
+        options={"temperature": 0.1},
+    )
+
+    analise = AnaliseConfiabilidade.model_validate_json(response.message.content)
+    dados = analise.model_dump()
+    dados["links"] = [item["link"] for item in grupo]
+    return dados
+
+
+def executar_pipeline_sync():
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Iniciando coleta e checagem...")
+    noticias = coletar_e_vetorizar(limite_por_feed=10)
+    grupos = agrupar_semanticamente(noticias)
+
+    novos = 0
+    for grupo in grupos[:15]:
+        links_ordenados = sorted(item["link"] for item in grupo)
+        evento_hash = hashlib.sha256("|".join(links_ordenados).encode()).hexdigest()
+
+        if evento_ja_processado(evento_hash):
+            continue
+
+        try:
+            resultado = avaliar_grupo(grupo)
+            salvar_analise(evento_hash, resultado)
+            novos += 1
+        except Exception as e:
+            print(f"[ERRO LLM] Falha ao avaliar grupo: {e}")
+
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Ciclo finalizado. Novos eventos salvos: {novos}")
+
+
+async def loop_agendado():
+    while True:
+        await asyncio.to_thread(executar_pipeline_sync)
+        await asyncio.sleep(INTERVALO_COLETA_SEGUNDOS)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    task = asyncio.create_task(loop_agendado())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="API Checagem de Notícias IA", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/noticias")
+def listar_noticias(min_confiabilidade: int = 0, limite: int = 30):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT * FROM noticias_analisadas
+            WHERE nivel_confiabilidade >= ?
+            ORDER BY id DESC LIMIT ?
+            """,
+            (min_confiabilidade, limite),
+        ).fetchall()
+
+    saida = []
+    for r in rows:
+        saida.append({
+            "id": r["id"],
+            "manchete": r["manchete"],
+            "nivel_confiabilidade": r["nivel_confiabilidade"],
+            "classificacao": r["classificacao"],
+            "fontes": json.loads(r["fontes_json"]),
+            "contradicoes": r["contradicoes"],
+            "sinais_alerta": json.loads(r["sinais_alerta_json"]),
+            "justificativa": r["justificativa"],
+            "links": json.loads(r["links_json"]),
+            "criado_em": r["criado_em"],
+        })
+    return saida
+
+
+@app.post("/atualizar")
+async def forcar_atualizacao():
+    await asyncio.to_thread(executar_pipeline_sync)
+    return {"status": "Ciclo de coleta concluído"}
+
+app.mount("/", StaticFiles(directory="static", html=True), name="static")

@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monitor de Notícias & Fact-Checking IA</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-hover: #263348;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green-bg: rgba(34, 197, 94, 0.15);
+      --green-text: #4ade80;
+      --yellow-bg: rgba(234, 179, 8, 0.15);
+      --yellow-text: #facc15;
+      --orange-bg: rgba(249, 115, 22, 0.15);
+      --orange-text: #fb923c;
+      --red-bg: rgba(239, 68, 68, 0.15);
+      --red-text: #f87171;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px 16px;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.88rem;
+      margin-top: 2px;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    select, button {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+
+    select:hover, button:hover {
+      background: var(--surface-hover);
+      border-color: var(--accent);
+    }
+
+    button.primary {
+      background: #0284c7;
+      border-color: #0284c7;
+      font-weight: 600;
+    }
+
+    button.primary:hover {
+      background: #0369a1;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .status-bar {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .grid {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      transition: border-color 0.15s ease;
+    }
+
+    .card:hover {
+      border-color: #475569;
+    }
+
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .badge-alta { background: var(--green-bg); color: var(--green-text); }
+    .badge-moderada { background: var(--yellow-bg); color: var(--yellow-text); }
+    .badge-baixa { background: var(--orange-bg); color: var(--orange-text); }
+    .badge-suspeita { background: var(--red-bg); color: var(--red-text); }
+
+    .timestamp {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .card h2 {
+      font-size: 1.12rem;
+      margin-bottom: 8px;
+      color: #f8fafc;
+    }
+
+    .justificativa {
+      color: #cbd5e1;
+      font-size: 0.93rem;
+      margin-bottom: 12px;
+    }
+
+    .meta-box {
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.85rem;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .alert-tag {
+      display: inline-block;
+      background: var(--red-bg);
+      color: var(--red-text);
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      margin-right: 6px;
+    }
+
+    .fontes-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      font-size: 0.83rem;
+    }
+
+    .fonte-link {
+      color: var(--accent);
+      text-decoration: none;
+      background: rgba(56, 189, 248, 0.1);
+      padding: 3px 9px;
+      border-radius: 6px;
+    }
+
+    .fonte-link:hover {
+      text-decoration: underline;
+    }
+
+    .empty {
+      text-align: center;
+      padding: 48px 16px;
+      color: var(--muted);
+      background: var(--surface);
+      border-radius: 12px;
+      border: 1px dashed var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Radar de Notícias Verificadas</h1>
+        <div class="subtitle">Cruzamento semântico via Ollama (qwen2.5 + nomic-embed-text)</div>
+      </div>
+
+      <div class="controls">
+        <select id="filtroConfiabilidade">
+          <option value="0">Todas as notícias</option>
+          <option value="85">Alta confiabilidade (≥ 85%)</option>
+          <option value="65">Moderada ou Alta (≥ 65%)</option>
+          <option value="40">Incluir fonte única (≥ 40%)</option>
+        </select>
+        <button id="btnAtualizar" class="primary">Atualizar agora</button>
+      </div>
+    </header>
+
+    <div class="status-bar">
+      <span id="contador">Carregando...</span>
+      <span id="statusAcao"></span>
+    </div>
+
+    <div id="listaNoticias" class="grid"></div>
+  </div>
+
+  <script>
+    // Resolve automaticamente tanto acesso direto (:8005) quanto via Nginx (/noticias-api/)
+    const API_BASE = window.location.pathname.startsWith("/noticias-api")
+      ? "/noticias-api"
+      : "";
+
+    const selectFiltro = document.getElementById("filtroConfiabilidade");
+    const btnAtualizar = document.getElementById("btnAtualizar");
+    const listaEl = document.getElementById("listaNoticias");
+    const contadorEl = document.getElementById("contador");
+    const statusAcaoEl = document.getElementById("statusAcao");
+
+    function classeBadge(nota) {
+      if (nota >= 85) return "badge-alta";
+      if (nota >= 65) return "badge-moderada";
+      if (nota >= 40) return "badge-baixa";
+      return "badge-suspeita";
+    }
+
+    function formatarData(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      return d.toLocaleString("pt-BR", {
+        day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"
+      });
+    }
+
+    async function carregarNoticias() {
+      const min = selectFiltro.value;
+      try {
+        const resp = await fetch(`${API_BASE}/noticias?min_confiabilidade=${min}&limite=50`);
+        const dados = await resp.json();
+        renderizar(dados);
+      } catch (err) {
+        listaEl.innerHTML = `<div class="empty">Erro ao conectar com a API: ${err.message}</div>`;
+      }
+    }
+
+    function renderizar(noticias) {
+      contadorEl.textContent = `${noticias.length} evento(s) exibido(s)`;
+
+      if (!noticias.length) {
+        listaEl.innerHTML = `<div class="empty">Nenhuma notícia encontrada para este filtro.</div>`;
+        return;
+      }
+
+      listaEl.innerHTML = noticias.map(item => {
+        const alertasHtml = (item.sinais_alerta && item.sinais_alerta.length)
+          ? `<div><strong>Alertas:</strong> ${item.sinais_alerta.map(a => `<span class="alert-tag">${a}</span>`).join("")}</div>`
+          : "";
+
+        const contradicaoHtml = (item.contradicoes && item.contradicoes.toLowerCase() !== "nenhuma" && item.contradicoes.toLowerCase() !== "nenhuma.")
+          ? `<div><strong>Contradições:</strong> ${item.contradicoes}</div>`
+          : "";
+
+        const linksHtml = item.fontes.map((fonte, idx) => {
+          const url = item.links[idx] || "#";
+          return `<a class="fonte-link" href="${url}" target="_blank" rel="noopener noreferrer">${fonte} ↗</a>`;
+        }).join("");
+
+        return `
+          <article class="card">
+            <div class="card-top">
+              <span class="badge ${classeBadge(item.nivel_confiabilidade)}">
+                ${item.nivel_confiabilidade}% — ${item.classificacao}
+              </span>
+              <span class="timestamp">${formatarData(item.criado_em)}</span>
+            </div>
+            <h2>${item.manchete}</h2>
+            <p class="justificativa">${item.justificativa}</p>
+            ${(alertasHtml || contradicaoHtml) ? `<div class="meta-box">${alertasHtml}${contradicaoHtml}</div>` : ""}
+            <div class="fontes-list">
+              <span style="color: var(--muted)">Fontes:</span>
+              ${linksHtml}
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    async function forcarAtualizacao() {
+      btnAtualizar.disabled = true;
+      btnAtualizar.textContent = "Analisando feeds...";
+      statusAcaoEl.textContent = "Coletando RSS e rodando IA local (pode levar alguns segundos)...";
+
+      try {
+        await fetch(`${API_BASE}/atualizar`, { method: "POST" });
+        statusAcaoEl.textContent = "Atualização concluída.";
+        await carregarNoticias();
+      } catch (err) {
+        statusAcaoEl.textContent = "Erro ao atualizar feeds.";
+      } finally {
+        btnAtualizar.disabled = false;
+        btnAtualizar.textContent = "Atualizar agora";
+        setTimeout(() => { statusAcaoEl.textContent = ""; }, 4000);
+      }
+    }
+
+    selectFiltro.addEventListener("change", carregarNoticias);
+    btnAtualizar.addEventListener("click", forcarAtualizacao);
+
+    carregarNoticias();
+  </script>
+</body>
+</html>
