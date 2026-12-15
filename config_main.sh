@@ -11,7 +11,7 @@ cd "$DIR_APP"
 case "$1" in
   pull)
     echo "=== Atualizando repositório do Monitor de Notícias IA ==="
-    git pull origin main
+    git pull origin master
     ;;
 
   build)
