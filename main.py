@@ -11,27 +11,40 @@ import feedparser
 import numpy as np
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from ollama import chat, embed
 from pydantic import BaseModel, Field
-from fastapi.staticfiles import StaticFiles
 
 DB_PATH = "noticias.db"
 MODELO_LLM = "qwen2.5:7b"
 MODELO_EMBED = "nomic-embed-text"
 INTERVALO_COLETA_SEGUNDOS = 1800  # 30 minutos
-LIMIAR_SIMILARIDADE = 0.78
+LIMIAR_SIMILARIDADE = 0.76
 
 FEEDS = [
-    {"nome": "G1", "peso": 0.90, "url": "https://g1.globo.com/rss/g1/"},
-    {"nome": "Agência Brasil", "peso": 0.95, "url": "https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml"},
-    {"nome": "BBC Brasil", "peso": 0.95, "url": "https://feeds.bbci.co.uk/portuguese/rss.xml"},
-    {"nome": "CNN Brasil", "peso": 0.85, "url": "https://www.cnnbrasil.com.br/feed/"},
-    {"nome": "UOL Notícias", "peso": 0.85, "url": "https://rss.uol.com.br/feed/noticias.xml"},
+    # Brasil
+    {"nome": "G1", "ambito": "Brasil", "peso": 0.90, "url": "https://g1.globo.com/rss/g1/"},
+    {"nome": "Agência Brasil", "ambito": "Brasil", "peso": 0.95, "url": "https://agenciabrasil.ebc.com.br/rss/ultimasnoticias/feed.xml"},
+    {"nome": "CNN Brasil", "ambito": "Brasil", "peso": 0.85, "url": "https://www.cnnbrasil.com.br/feed/"},
+    {"nome": "UOL Notícias", "ambito": "Brasil", "peso": 0.85, "url": "https://rss.uol.com.br/feed/noticias.xml"},
+    {"nome": "Folha de S.Paulo", "ambito": "Brasil", "peso": 0.90, "url": "https://feeds.folha.uol.com.br/emcimadahora/rss091.xml"},
+    {"nome": "Estadão", "ambito": "Brasil", "peso": 0.90, "url": "https://www.estadao.com.br/arc/outboundfeeds/rss/?outputType=xml"},
+    # Mundo (fontes internacionais e editorias globais)
+    {"nome": "BBC Brasil", "ambito": "Mundo", "peso": 0.95, "url": "https://feeds.bbci.co.uk/portuguese/rss.xml"},
+    {"nome": "BBC World", "ambito": "Mundo", "peso": 0.95, "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
+    {"nome": "Reuters World", "ambito": "Mundo", "peso": 0.98, "url": "https://feeds.reuters.com/Reuters/worldNews"},
+    {"nome": "Al Jazeera", "ambito": "Mundo", "peso": 0.90, "url": "https://www.aljazeera.com/xml/rss/all.xml"},
+    {"nome": "DW Brasil", "ambito": "Mundo", "peso": 0.92, "url": "https://rss.dw.com/rdf/rss-br-all"},
+    {"nome": "The Guardian World", "ambito": "Mundo", "peso": 0.90, "url": "https://www.theguardian.com/world/rss"},
+    {"nome": "El País", "ambito": "Mundo", "peso": 0.90, "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada"},
 ]
 
 
-class AnaliseConfiabilidade(BaseModel):
-    manchete_consolidada: str = Field(description="Resumo neutro e objetivo do fato.")
+class AnaliseNoticia(BaseModel):
+    manchete_consolidada: str = Field(description="Título claro, neutro e em português do Brasil.")
+    resumo_fato: str = Field(
+        description="Resumo informativo direto em 2 a 3 frases sobre o que ocorreu, envolvidos e contexto. NÃO mencione fontes, confiabilidade ou notas."
+    )
     nivel_confiabilidade: int = Field(ge=0, le=100)
     classificacao: Literal[
         "Alta confiabilidade",
@@ -42,7 +55,6 @@ class AnaliseConfiabilidade(BaseModel):
     fontes_confirmadas: list[str]
     contradicoes_encontradas: str
     sinais_alerta: list[str]
-    justificativa: str
 
 
 def init_db():
@@ -51,13 +63,15 @@ def init_db():
             CREATE TABLE IF NOT EXISTS noticias_analisadas (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 evento_hash TEXT UNIQUE,
+                ambito TEXT,
+                score_popularidade REAL,
                 manchete TEXT,
+                resumo TEXT,
                 nivel_confiabilidade INTEGER,
                 classificacao TEXT,
                 fontes_json TEXT,
                 contradicoes TEXT,
                 sinais_alerta_json TEXT,
-                justificativa TEXT,
                 links_json TEXT,
                 criado_em TEXT
             )
@@ -72,25 +86,27 @@ def evento_ja_processado(evento_hash: str) -> bool:
         return cur.fetchone() is not None
 
 
-def salvar_analise(evento_hash: str, dados: dict):
+def salvar_analise(evento_hash: str, ambito: str, score_pop: float, dados: dict):
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute(
             """
             INSERT OR IGNORE INTO noticias_analisadas (
-                evento_hash, manchete, nivel_confiabilidade, classificacao,
-                fontes_json, contradicoes, sinais_alerta_json, justificativa,
-                links_json, criado_em
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                evento_hash, ambito, score_popularidade, manchete, resumo,
+                nivel_confiabilidade, classificacao, fontes_json, contradicoes,
+                sinais_alerta_json, links_json, criado_em
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 evento_hash,
+                ambito,
+                score_pop,
                 dados["manchete_consolidada"],
+                dados["resumo_fato"],
                 dados["nivel_confiabilidade"],
                 dados["classificacao"],
                 json.dumps(dados["fontes_confirmadas"], ensure_ascii=False),
                 dados["contradicoes_encontradas"],
                 json.dumps(dados["sinais_alerta"], ensure_ascii=False),
-                dados["justificativa"],
                 json.dumps(dados["links"], ensure_ascii=False),
                 datetime.now().isoformat(timespec="seconds"),
             ),
@@ -104,19 +120,21 @@ def similaridade_cosseno(v1: list[float], v2: list[float]) -> float:
     return float(np.dot(a, b) / denom) if denom > 0 else 0.0
 
 
-def coletar_e_vetorizar(limite_por_feed: int = 10) -> list[dict]:
+def coletar_e_vetorizar(limite_por_feed: int = 12) -> list[dict]:
     itens = []
     for feed_info in FEEDS:
         try:
             parsed = feedparser.parse(feed_info["url"])
-            for entry in parsed.entries[:limite_por_feed]:
+            for pos, entry in enumerate(parsed.entries[:limite_por_feed]):
                 titulo = entry.get("title", "").strip()
-                resumo = re.sub(r"<[^>]+>", "", entry.get("summary", "")).strip()[:400]
+                resumo = re.sub(r"<[^>]+>", "", entry.get("summary", "")).strip()[:450]
                 if not titulo:
                     continue
                 itens.append({
                     "fonte": feed_info["nome"],
+                    "ambito": feed_info["ambito"],
                     "peso_fonte": feed_info["peso"],
+                    "posicao": pos,
                     "titulo": titulo,
                     "resumo": resumo,
                     "link": entry.get("link", ""),
@@ -127,7 +145,7 @@ def coletar_e_vetorizar(limite_por_feed: int = 10) -> list[dict]:
     if not itens:
         return []
 
-    textos = [f"{item['titulo']}. {item['resumo'][:180]}" for item in itens]
+    textos = [f"{item['titulo']}. {item['resumo'][:200]}" for item in itens]
     resp_embed = embed(model=MODELO_EMBED, input=textos)
     for item, vetor in zip(itens, resp_embed.embeddings):
         item["vetor"] = vetor
@@ -135,7 +153,15 @@ def coletar_e_vetorizar(limite_por_feed: int = 10) -> list[dict]:
     return itens
 
 
-def agrupar_semanticamente(noticias: list[dict]) -> list[list[dict]]:
+def calcular_popularidade(grupo: list[dict]) -> float:
+    # Combina: número de veículos cobrindo (peso principal) + destaque no topo do RSS + peso editorial
+    qtd_fontes = len(grupo)
+    bonus_destaque = sum(max(0, 12 - item["posicao"]) * 0.4 for item in grupo)
+    media_peso = sum(item["peso_fonte"] for item in grupo) / qtd_fontes
+    return round((qtd_fontes * 25.0) + bonus_destaque + (media_peso * 10.0), 2)
+
+
+def agrupar_semanticamente(noticias: list[dict]) -> list[dict]:
     clusters = []
     usadas = set()
 
@@ -151,15 +177,23 @@ def agrupar_semanticamente(noticias: list[dict]) -> list[list[dict]]:
             if j in usadas or candidata["fonte"] in fontes_no_grupo:
                 continue
 
+            # Agrupa dentro do mesmo âmbito (Brasil com Brasil, Mundo com Mundo)
+            if candidata["ambito"] != base["ambito"]:
+                continue
+
             sim = similaridade_cosseno(base["vetor"], candidata["vetor"])
             if sim >= LIMIAR_SIMILARIDADE:
                 grupo.append(candidata)
                 usadas.add(j)
                 fontes_no_grupo.add(candidata["fonte"])
 
-        clusters.append(grupo)
+        clusters.append({
+            "ambito": base["ambito"],
+            "score_popularidade": calcular_popularidade(grupo),
+            "itens": grupo,
+        })
 
-    clusters.sort(key=len, reverse=True)
+    clusters.sort(key=lambda c: c["score_popularidade"], reverse=True)
     return clusters
 
 
@@ -173,14 +207,17 @@ def avaliar_grupo(grupo: list[dict]) -> dict:
         )
 
     prompt = f"""
-Você é um analista rigoroso de checagem de fatos (fact-checking).
-Avalie os relatos abaixo sobre um mesmo evento e calcule o nível de confiabilidade.
+Você é um editor jornalístico e analista de checagem de fatos.
+Com base nos relatos abaixo (que podem estar em português, inglês ou espanhol), produza a síntese em PORTUGUÊS DO BRASIL.
 
-Critérios de nota:
-- 85 a 100: Confirmado por 3 ou mais fontes confiáveis sem contradições factuais e com tom neutro.
-- 65 a 84: Confirmado por 2 fontes confiáveis sem contradições relevantes.
-- 40 a 64: Apenas 1 fonte reportou (sem corroboração cruzada ainda) ou faltam detalhes essenciais.
-- 0 a 39: Contradições graves entre fontes, tom sensacionalista/clickbait ou ausência de fontes primárias verificáveis.
+Regras obrigatórias:
+1. "manchete_consolidada": Título jornalístico claro e neutro em português.
+2. "resumo_fato": Escreva um resumo direto e objetivo do acontecimento em 2 a 3 frases (o que aconteceu, onde, quem está envolvido e qual o impacto). NÃO explique a nota de confiabilidade e NÃO cite "segundo as fontes" neste campo.
+3. "nivel_confiabilidade":
+   - 85 a 100: Confirmado por 3 ou mais fontes sem contradições factuais.
+   - 65 a 84: Confirmado por 2 fontes sem contradições relevantes.
+   - 40 a 64: Apenas 1 fonte reportou ou faltam detalhes essenciais.
+   - 0 a 39: Contradições graves, tom sensacionalista ou ausência de base verificável.
 
 Relatos:
 {contexto}
@@ -189,23 +226,29 @@ Relatos:
     response = chat(
         model=MODELO_LLM,
         messages=[{"role": "user", "content": prompt}],
-        format=AnaliseConfiabilidade.model_json_schema(),
+        format=AnaliseNoticia.model_json_schema(),
         options={"temperature": 0.1},
     )
 
-    analise = AnaliseConfiabilidade.model_validate_json(response.message.content)
+    analise = AnaliseNoticia.model_validate_json(response.message.content)
     dados = analise.model_dump()
     dados["links"] = [item["link"] for item in grupo]
     return dados
 
 
 def executar_pipeline_sync():
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Iniciando coleta e checagem...")
-    noticias = coletar_e_vetorizar(limite_por_feed=10)
-    grupos = agrupar_semanticamente(noticias)
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Coletando feeds Brasil e Mundo...")
+    noticias = coletar_e_vetorizar(limite_por_feed=12)
+    clusters = agrupar_semanticamente(noticias)
+
+    # Garante processar os top 10 mais populares de Brasil e top 10 de Mundo
+    top_brasil = [c for c in clusters if c["ambito"] == "Brasil"][:10]
+    top_mundo = [c for c in clusters if c["ambito"] == "Mundo"][:10]
+    selecionados = top_brasil + top_mundo
 
     novos = 0
-    for grupo in grupos[:15]:
+    for cluster in selecionados:
+        grupo = cluster["itens"]
         links_ordenados = sorted(item["link"] for item in grupo)
         evento_hash = hashlib.sha256("|".join(links_ordenados).encode()).hexdigest()
 
@@ -214,12 +257,17 @@ def executar_pipeline_sync():
 
         try:
             resultado = avaliar_grupo(grupo)
-            salvar_analise(evento_hash, resultado)
+            salvar_analise(
+                evento_hash,
+                cluster["ambito"],
+                cluster["score_popularidade"],
+                resultado,
+            )
             novos += 1
         except Exception as e:
             print(f"[ERRO LLM] Falha ao avaliar grupo: {e}")
 
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Ciclo finalizado. Novos eventos salvos: {novos}")
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Ciclo finalizado. Novos eventos: {novos}")
 
 
 async def loop_agendado():
@@ -245,39 +293,84 @@ app.add_middleware(
 )
 
 
-@app.get("/noticias")
-def listar_noticias(min_confiabilidade: int = 0, limite: int = 30):
+def _formatar_row(r) -> dict:
+    return {
+        "id": r["id"],
+        "ambito": r["ambito"],
+        "score_popularidade": r["score_popularidade"],
+        "manchete": r["manchete"],
+        "resumo": r["resumo"],
+        "nivel_confiabilidade": r["nivel_confiabilidade"],
+        "classificacao": r["classificacao"],
+        "fontes": json.loads(r["fontes_json"]),
+        "contradicoes": r["contradicoes"],
+        "sinais_alerta": json.loads(r["sinais_alerta_json"]),
+        "links": json.loads(r["links_json"]),
+        "criado_em": r["criado_em"],
+    }
+
+
+@app.get("/destaques")
+def obter_destaques():
+    """Retorna a notícia mais popular do Brasil e a mais popular do Mundo nas últimas horas."""
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
+        br = conn.execute(
             """
             SELECT * FROM noticias_analisadas
-            WHERE nivel_confiabilidade >= ?
-            ORDER BY id DESC LIMIT ?
-            """,
-            (min_confiabilidade, limite),
-        ).fetchall()
+            WHERE ambito = 'Brasil'
+            ORDER BY date(criado_em) DESC, score_popularidade DESC, id DESC
+            LIMIT 1
+            """
+        ).fetchone()
 
-    saida = []
-    for r in rows:
-        saida.append({
-            "id": r["id"],
-            "manchete": r["manchete"],
-            "nivel_confiabilidade": r["nivel_confiabilidade"],
-            "classificacao": r["classificacao"],
-            "fontes": json.loads(r["fontes_json"]),
-            "contradicoes": r["contradicoes"],
-            "sinais_alerta": json.loads(r["sinais_alerta_json"]),
-            "justificativa": r["justificativa"],
-            "links": json.loads(r["links_json"]),
-            "criado_em": r["criado_em"],
-        })
-    return saida
+        mundo = conn.execute(
+            """
+            SELECT * FROM noticias_analisadas
+            WHERE ambito = 'Mundo'
+            ORDER BY date(criado_em) DESC, score_popularidade DESC, id DESC
+            LIMIT 1
+            """
+        ).fetchone()
+
+    return {
+        "brasil": _formatar_row(br) if br else None,
+        "mundo": _formatar_row(mundo) if mundo else None,
+    }
+
+
+@app.get("/noticias")
+def listar_noticias(
+    min_confiabilidade: int = 0,
+    ambito: str = "TODOS",
+    ordenar: str = "popularidade",
+    limite: int = 40,
+):
+    query = "SELECT * FROM noticias_analisadas WHERE nivel_confiabilidade >= ?"
+    params = [min_confiabilidade]
+
+    if ambito in ("Brasil", "Mundo"):
+        query += " AND ambito = ?"
+        params.append(ambito)
+
+    if ordenar == "popularidade":
+        query += " ORDER BY date(criado_em) DESC, score_popularidade DESC, id DESC LIMIT ?"
+    else:
+        query += " ORDER BY id DESC LIMIT ?"
+
+    params.append(limite)
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(query, params).fetchall()
+
+    return [_formatar_row(r) for r in rows]
 
 
 @app.post("/atualizar")
 async def forcar_atualizacao():
     await asyncio.to_thread(executar_pipeline_sync)
     return {"status": "Ciclo de coleta concluído"}
+
 
 app.mount("/", StaticFiles(directory="static", html=True), name="static")

@@ -33,10 +33,7 @@
       padding: 24px 16px;
     }
 
-    .container {
-      max-width: 980px;
-      margin: 0 auto;
-    }
+    .container { max-width: 1040px; margin: 0 auto; }
 
     header {
       display: flex;
@@ -49,26 +46,10 @@
       margin-bottom: 24px;
     }
 
-    h1 {
-      font-size: 1.4rem;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
+    h1 { font-size: 1.4rem; font-weight: 700; }
+    .subtitle { color: var(--muted); font-size: 0.88rem; margin-top: 2px; }
 
-    .subtitle {
-      color: var(--muted);
-      font-size: 0.88rem;
-      margin-top: 2px;
-    }
-
-    .controls {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      align-items: center;
-    }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
     select, button {
       background: var(--surface);
@@ -76,44 +57,72 @@
       border: 1px solid var(--border);
       padding: 9px 14px;
       border-radius: 8px;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       cursor: pointer;
       transition: 0.15s ease;
     }
 
-    select:hover, button:hover {
-      background: var(--surface-hover);
-      border-color: var(--accent);
+    select:hover, button:hover { background: var(--surface-hover); border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; font-weight: 600; }
+    button.primary:hover { background: #0369a1; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    /* Destaques Brasil e Mundo */
+    .destaques-section { margin-bottom: 28px; }
+    .section-title {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 12px;
+      font-weight: 700;
     }
 
-    button.primary {
-      background: #0284c7;
-      border-color: #0284c7;
-      font-weight: 600;
+    .destaques-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
     }
 
-    button.primary:hover {
-      background: #0369a1;
+    .destaque-card {
+      background: linear-gradient(145deg, #1e293b 0%, #172033 100%);
+      border: 1px solid #3b82f655;
+      border-radius: 12px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
     }
 
-    button:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
+    .destaque-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      gap: 8px;
     }
+
+    .tag-ambito {
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .tag-brasil { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+    .tag-mundo { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
 
     .status-bar {
       font-size: 0.85rem;
       color: var(--muted);
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       display: flex;
       justify-content: space-between;
     }
 
-    .grid {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
+    .grid { display: flex; flex-direction: column; gap: 16px; }
 
     .card {
       background: var(--surface);
@@ -123,22 +132,23 @@
       transition: border-color 0.15s ease;
     }
 
-    .card:hover {
-      border-color: #475569;
-    }
+    .card:hover { border-color: #475569; }
 
     .card-top {
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
-      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
       margin-bottom: 10px;
     }
+
+    .badges-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
     .badge {
       padding: 4px 10px;
       border-radius: 999px;
-      font-size: 0.78rem;
+      font-size: 0.76rem;
       font-weight: 700;
       white-space: nowrap;
     }
@@ -148,18 +158,23 @@
     .badge-baixa { background: var(--orange-bg); color: var(--orange-text); }
     .badge-suspeita { background: var(--red-bg); color: var(--red-text); }
 
-    .timestamp {
-      font-size: 0.78rem;
-      color: var(--muted);
+    .pop-score {
+      font-size: 0.76rem;
+      color: #cbd5e1;
+      background: rgba(148, 163, 184, 0.12);
+      padding: 3px 8px;
+      border-radius: 6px;
     }
 
-    .card h2 {
-      font-size: 1.12rem;
+    .timestamp { font-size: 0.78rem; color: var(--muted); }
+
+    .card h2, .destaque-card h2 {
+      font-size: 1.08rem;
       margin-bottom: 8px;
       color: #f8fafc;
     }
 
-    .justificativa {
+    .resumo {
       color: #cbd5e1;
       font-size: 0.93rem;
       margin-bottom: 12px;
@@ -192,7 +207,7 @@
       flex-wrap: wrap;
       gap: 8px;
       align-items: center;
-      font-size: 0.83rem;
+      font-size: 0.82rem;
     }
 
     .fonte-link {
@@ -203,13 +218,11 @@
       border-radius: 6px;
     }
 
-    .fonte-link:hover {
-      text-decoration: underline;
-    }
+    .fonte-link:hover { text-decoration: underline; }
 
     .empty {
       text-align: center;
-      padding: 48px 16px;
+      padding: 40px 16px;
       color: var(--muted);
       background: var(--surface);
       border-radius: 12px;
@@ -221,20 +234,36 @@
   <div class="container">
     <header>
       <div>
-        <h1>Radar de Notícias Verificadas</h1>
-        <div class="subtitle">Cruzamento semântico via Ollama (qwen2.5 + nomic-embed-text)</div>
+        <h1>Radar de Notícias Brasil & Mundo</h1>
+        <div class="subtitle">13 portais nacionais e internacionais cruzados por IA local</div>
       </div>
 
       <div class="controls">
-        <select id="filtroConfiabilidade">
-          <option value="0">Todas as notícias</option>
-          <option value="85">Alta confiabilidade (≥ 85%)</option>
-          <option value="65">Moderada ou Alta (≥ 65%)</option>
-          <option value="40">Incluir fonte única (≥ 40%)</option>
+        <select id="filtroAmbito">
+          <option value="TODOS">Brasil e Mundo</option>
+          <option value="Brasil">Apenas Brasil</option>
+          <option value="Mundo">Apenas Mundo</option>
         </select>
+
+        <select id="filtroOrdem">
+          <option value="popularidade">Mais populares</option>
+          <option value="recentes">Mais recentes</option>
+        </select>
+
+        <select id="filtroConfiabilidade">
+          <option value="0">Qualquer confiabilidade</option>
+          <option value="85">Alta (≥ 85%)</option>
+          <option value="65">Moderada/Alta (≥ 65%)</option>
+        </select>
+
         <button id="btnAtualizar" class="primary">Atualizar agora</button>
       </div>
     </header>
+
+    <section class="destaques-section">
+      <div class="section-title">Mais Populares do Momento</div>
+      <div id="gridDestaques" class="destaques-grid"></div>
+    </section>
 
     <div class="status-bar">
       <span id="contador">Carregando...</span>
@@ -245,13 +274,15 @@
   </div>
 
   <script>
-    // Resolve automaticamente tanto acesso direto (:8005) quanto via Nginx (/noticias-api/)
     const API_BASE = window.location.pathname.startsWith("/noticias-api")
       ? "/noticias-api"
       : "";
 
-    const selectFiltro = document.getElementById("filtroConfiabilidade");
+    const filtroAmbito = document.getElementById("filtroAmbito");
+    const filtroOrdem = document.getElementById("filtroOrdem");
+    const filtroConfiabilidade = document.getElementById("filtroConfiabilidade");
     const btnAtualizar = document.getElementById("btnAtualizar");
+    const gridDestaques = document.getElementById("gridDestaques");
     const listaEl = document.getElementById("listaNoticias");
     const contadorEl = document.getElementById("contador");
     const statusAcaoEl = document.getElementById("statusAcao");
@@ -271,53 +302,101 @@
       });
     }
 
-    async function carregarNoticias() {
-      const min = selectFiltro.value;
+    function renderizarLinks(item) {
+      return item.fontes.map((fonte, idx) => {
+        const url = item.links[idx] || "#";
+        return `<a class="fonte-link" href="${url}" target="_blank" rel="noopener noreferrer">${fonte} ↗</a>`;
+      }).join("");
+    }
+
+    function renderizarDestaqueCard(item, tituloBloco) {
+      if (!item) {
+        return `<div class="destaque-card"><div class="subtitle">${tituloBloco}: aguardando coleta...</div></div>`;
+      }
+      const tagClass = item.ambito === "Brasil" ? "tag-brasil" : "tag-mundo";
+      return `
+        <article class="destaque-card">
+          <div>
+            <div class="destaque-header">
+              <span class="tag-ambito ${tagClass}">${tituloBloco}</span>
+              <span class="badge ${classeBadge(item.nivel_confiabilidade)}">
+                ${item.nivel_confiabilidade}% • ${item.fontes.length} fonte(s)
+              </span>
+            </div>
+            <h2>${item.manchete}</h2>
+            <p class="resumo">${item.resumo}</p>
+          </div>
+          <div class="fontes-list">
+            <span style="color: var(--muted)">Fontes:</span>
+            ${renderizarLinks(item)}
+          </div>
+        </article>
+      `;
+    }
+
+    async function carregarDestaques() {
       try {
-        const resp = await fetch(`${API_BASE}/noticias?min_confiabilidade=${min}&limite=50`);
+        const resp = await fetch(`${API_BASE}/destaques`);
         const dados = await resp.json();
-        renderizar(dados);
+        gridDestaques.innerHTML =
+          renderizarDestaqueCard(dados.brasil, "Top Brasil") +
+          renderizarDestaqueCard(dados.mundo, "Top Mundo");
+      } catch (err) {
+        gridDestaques.innerHTML = "";
+      }
+    }
+
+    async function carregarNoticias() {
+      const min = filtroConfiabilidade.value;
+      const ambito = filtroAmbito.value;
+      const ordenar = filtroOrdem.value;
+
+      try {
+        const url = `${API_BASE}/noticias?min_confiabilidade=${min}&ambito=${ambito}&ordenar=${ordenar}&limite=50`;
+        const resp = await fetch(url);
+        const dados = await resp.json();
+        renderizarLista(dados);
       } catch (err) {
         listaEl.innerHTML = `<div class="empty">Erro ao conectar com a API: ${err.message}</div>`;
       }
     }
 
-    function renderizar(noticias) {
+    function renderizarLista(noticias) {
       contadorEl.textContent = `${noticias.length} evento(s) exibido(s)`;
 
       if (!noticias.length) {
-        listaEl.innerHTML = `<div class="empty">Nenhuma notícia encontrada para este filtro.</div>`;
+        listaEl.innerHTML = `<div class="empty">Nenhuma notícia encontrada para estes filtros.</div>`;
         return;
       }
 
       listaEl.innerHTML = noticias.map(item => {
+        const tagClass = item.ambito === "Brasil" ? "tag-brasil" : "tag-mundo";
         const alertasHtml = (item.sinais_alerta && item.sinais_alerta.length)
           ? `<div><strong>Alertas:</strong> ${item.sinais_alerta.map(a => `<span class="alert-tag">${a}</span>`).join("")}</div>`
           : "";
 
-        const contradicaoHtml = (item.contradicoes && item.contradicoes.toLowerCase() !== "nenhuma" && item.contradicoes.toLowerCase() !== "nenhuma.")
-          ? `<div><strong>Contradições:</strong> ${item.contradicoes}</div>`
+        const contradicaoHtml = (item.contradicoes && !["nenhuma", "nenhuma."].includes(item.contradicoes.toLowerCase()))
+          ? `<div><strong>Divergências:</strong> ${item.contradicoes}</div>`
           : "";
-
-        const linksHtml = item.fontes.map((fonte, idx) => {
-          const url = item.links[idx] || "#";
-          return `<a class="fonte-link" href="${url}" target="_blank" rel="noopener noreferrer">${fonte} ↗</a>`;
-        }).join("");
 
         return `
           <article class="card">
             <div class="card-top">
-              <span class="badge ${classeBadge(item.nivel_confiabilidade)}">
-                ${item.nivel_confiabilidade}% — ${item.classificacao}
-              </span>
+              <div class="badges-left">
+                <span class="tag-ambito ${tagClass}">${item.ambito}</span>
+                <span class="badge ${classeBadge(item.nivel_confiabilidade)}">
+                  ${item.nivel_confiabilidade}% — ${item.classificacao}
+                </span>
+                <span class="pop-score">Relevância: ${Math.round(item.score_popularidade)} pts</span>
+              </div>
               <span class="timestamp">${formatarData(item.criado_em)}</span>
             </div>
             <h2>${item.manchete}</h2>
-            <p class="justificativa">${item.justificativa}</p>
+            <p class="resumo">${item.resumo}</p>
             ${(alertasHtml || contradicaoHtml) ? `<div class="meta-box">${alertasHtml}${contradicaoHtml}</div>` : ""}
             <div class="fontes-list">
               <span style="color: var(--muted)">Fontes:</span>
-              ${linksHtml}
+              ${renderizarLinks(item)}
             </div>
           </article>
         `;
@@ -326,13 +405,13 @@
 
     async function forcarAtualizacao() {
       btnAtualizar.disabled = true;
-      btnAtualizar.textContent = "Analisando feeds...";
-      statusAcaoEl.textContent = "Coletando RSS e rodando IA local (pode levar alguns segundos)...";
+      btnAtualizar.textContent = "Analisando 13 portais...";
+      statusAcaoEl.textContent = "Coletando RSS Brasil/Mundo e resumindo via IA local...";
 
       try {
         await fetch(`${API_BASE}/atualizar`, { method: "POST" });
         statusAcaoEl.textContent = "Atualização concluída.";
-        await carregarNoticias();
+        await Promise.all([carregarDestaques(), carregarNoticias()]);
       } catch (err) {
         statusAcaoEl.textContent = "Erro ao atualizar feeds.";
       } finally {
@@ -342,9 +421,12 @@
       }
     }
 
-    selectFiltro.addEventListener("change", carregarNoticias);
+    filtroAmbito.addEventListener("change", carregarNoticias);
+    filtroOrdem.addEventListener("change", carregarNoticias);
+    filtroConfiabilidade.addEventListener("change", carregarNoticias);
     btnAtualizar.addEventListener("click", forcarAtualizacao);
 
+    carregarDestaques();
     carregarNoticias();
   </script>
 </body>
