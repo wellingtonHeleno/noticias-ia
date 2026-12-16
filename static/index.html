@@ -67,6 +67,45 @@
     button.primary:hover { background: #0369a1; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
 
+    /* Painel de Progresso */
+    .painel-progresso {
+      display: none;
+      margin-bottom: 22px;
+      padding: 14px 18px;
+      background: var(--surface);
+      border: 1px solid #38bdf866;
+      border-radius: 10px;
+    }
+
+    .progresso-topo {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 0.9rem;
+    }
+
+    .progresso-trilha {
+      width: 100%;
+      height: 10px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progresso-barra {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #0284c7, #38bdf8);
+      transition: width 0.3s ease;
+    }
+
+    .progresso-detalhe {
+      margin-top: 8px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
     /* Destaques Brasil e Mundo */
     .destaques-section { margin-bottom: 28px; }
     .section-title {
@@ -260,6 +299,17 @@
       </div>
     </header>
 
+    <div id="painelProgresso" class="painel-progresso">
+      <div class="progresso-topo">
+        <strong id="progressoEtapa">Preparando coleta...</strong>
+        <span id="progressoContador">0%</span>
+      </div>
+      <div class="progresso-trilha">
+        <div id="progressoBarra" class="progresso-barra"></div>
+      </div>
+      <div id="progressoDetalhe" class="progresso-detalhe">Aguardando resposta da API...</div>
+    </div>
+
     <section class="destaques-section">
       <div class="section-title">Mais Populares do Momento</div>
       <div id="gridDestaques" class="destaques-grid"></div>
@@ -286,6 +336,14 @@
     const listaEl = document.getElementById("listaNoticias");
     const contadorEl = document.getElementById("contador");
     const statusAcaoEl = document.getElementById("statusAcao");
+
+    const painelProgresso = document.getElementById("painelProgresso");
+    const progressoEtapa = document.getElementById("progressoEtapa");
+    const progressoContador = document.getElementById("progressoContador");
+    const progressoBarra = document.getElementById("progressoBarra");
+    const progressoDetalhe = document.getElementById("progressoDetalhe");
+
+    let intervaloProgresso = null;
 
     function classeBadge(nota) {
       if (nota >= 85) return "badge-alta";
@@ -403,21 +461,68 @@
       }).join("");
     }
 
+    async function atualizarBarraProgresso() {
+      try {
+        const res = await fetch(`${API_BASE}/status-coleta`);
+        if (!res.ok) return;
+        const st = await res.json();
+
+        if (st.em_andamento) {
+          painelProgresso.style.display = "block";
+          btnAtualizar.disabled = true;
+          btnAtualizar.textContent = "Coletando...";
+
+          progressoEtapa.textContent = st.etapa;
+          progressoContador.textContent = st.total > 0
+            ? `${st.atual}/${st.total} (${st.percentual}%)`
+            : `${st.percentual}%`;
+          progressoBarra.style.width = `${st.percentual}%`;
+          progressoDetalhe.textContent = st.detalhe || "";
+
+          await Promise.all([carregarDestaques(), carregarNoticias()]);
+        } else if (intervaloProgresso) {
+          progressoEtapa.textContent = st.etapa;
+          progressoContador.textContent = "100%";
+          progressoBarra.style.width = "100%";
+          progressoDetalhe.textContent = st.detalhe || "Coleta finalizada!";
+
+          clearInterval(intervaloProgresso);
+          intervaloProgresso = null;
+          btnAtualizar.disabled = false;
+          btnAtualizar.textContent = "Atualizar agora";
+
+          await Promise.all([carregarDestaques(), carregarNoticias()]);
+          setTimeout(() => {
+            painelProgresso.style.display = "none";
+          }, 4000);
+        }
+      } catch (err) {
+        console.error("Erro ao consultar status da coleta:", err);
+      }
+    }
+
+    function iniciarMonitoramentoProgresso() {
+      if (intervaloProgresso) clearInterval(intervaloProgresso);
+      atualizarBarraProgresso();
+      intervaloProgresso = setInterval(atualizarBarraProgresso, 1500);
+    }
+
     async function forcarAtualizacao() {
       btnAtualizar.disabled = true;
-      btnAtualizar.textContent = "Analisando 13 portais...";
-      statusAcaoEl.textContent = "Coletando RSS Brasil/Mundo e resumindo via IA local...";
+      btnAtualizar.textContent = "Iniciando...";
+      painelProgresso.style.display = "block";
+      progressoEtapa.textContent = "Iniciando coleta...";
+      progressoContador.textContent = "0%";
+      progressoBarra.style.width = "0%";
+      progressoDetalhe.textContent = "Disparando leitura dos 13 portais...";
 
       try {
         await fetch(`${API_BASE}/atualizar`, { method: "POST" });
-        statusAcaoEl.textContent = "Atualização concluída.";
-        await Promise.all([carregarDestaques(), carregarNoticias()]);
+        iniciarMonitoramentoProgresso();
       } catch (err) {
-        statusAcaoEl.textContent = "Erro ao atualizar feeds.";
-      } finally {
+        statusAcaoEl.textContent = "Erro ao iniciar atualização.";
         btnAtualizar.disabled = false;
         btnAtualizar.textContent = "Atualizar agora";
-        setTimeout(() => { statusAcaoEl.textContent = ""; }, 4000);
       }
     }
 
@@ -428,6 +533,7 @@
 
     carregarDestaques();
     carregarNoticias();
+    iniciarMonitoramentoProgresso();
   </script>
 </body>
 </html>

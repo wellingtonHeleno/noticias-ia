@@ -9,7 +9,7 @@ from typing import Literal
 
 import feedparser
 import numpy as np
-from fastapi import FastAPI
+from fastapi import BackgroundTasks, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from ollama import chat, embed
@@ -38,6 +38,27 @@ FEEDS = [
     {"nome": "The Guardian World", "ambito": "Mundo", "peso": 0.90, "url": "https://www.theguardian.com/world/rss"},
     {"nome": "El País", "ambito": "Mundo", "peso": 0.90, "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada"},
 ]
+
+ESTADO_COLETA = {
+    "em_andamento": False,
+    "etapa": "Aguardando",
+    "atual": 0,
+    "total": 0,
+    "percentual": 0,
+    "detalhe": "",
+}
+
+
+def atualizar_status(etapa: str, atual: int = 0, total: int = 0, detalhe: str = ""):
+    percentual = int((atual / total) * 100) if total > 0 else 0
+    ESTADO_COLETA.update({
+        "em_andamento": True,
+        "etapa": etapa,
+        "atual": atual,
+        "total": total,
+        "percentual": min(percentual, 100),
+        "detalhe": detalhe,
+    })
 
 
 class AnaliseNoticia(BaseModel):
@@ -122,7 +143,16 @@ def similaridade_cosseno(v1: list[float], v2: list[float]) -> float:
 
 def coletar_e_vetorizar(limite_por_feed: int = 12) -> list[dict]:
     itens = []
-    for feed_info in FEEDS:
+    total_feeds = len(FEEDS)
+
+    for idx, feed_info in enumerate(FEEDS, start=1):
+        restante = total_feeds - idx
+        atualizar_status(
+            "1/3 • Lendo feeds RSS",
+            idx,
+            total_feeds,
+            f"Baixando {feed_info['nome']} ({idx}/{total_feeds}, faltam {restante})...",
+        )
         try:
             parsed = feedparser.parse(feed_info["url"])
             for pos, entry in enumerate(parsed.entries[:limite_por_feed]):
@@ -145,16 +175,27 @@ def coletar_e_vetorizar(limite_por_feed: int = 12) -> list[dict]:
     if not itens:
         return []
 
+    atualizar_status(
+        "2/3 • Agrupando notícias",
+        1,
+        2,
+        f"Gerando embeddings de {len(itens)} manchetes com {MODELO_EMBED}...",
+    )
     textos = [f"{item['titulo']}. {item['resumo'][:200]}" for item in itens]
     resp_embed = embed(model=MODELO_EMBED, input=textos)
     for item, vetor in zip(itens, resp_embed.embeddings):
         item["vetor"] = vetor
 
+    atualizar_status(
+        "2/3 • Agrupando notícias",
+        2,
+        2,
+        "Calculando similaridade semântica entre portais...",
+    )
     return itens
 
 
 def calcular_popularidade(grupo: list[dict]) -> float:
-    # Combina: número de veículos cobrindo (peso principal) + destaque no topo do RSS + peso editorial
     qtd_fontes = len(grupo)
     bonus_destaque = sum(max(0, 12 - item["posicao"]) * 0.4 for item in grupo)
     media_peso = sum(item["peso_fonte"] for item in grupo) / qtd_fontes
@@ -177,7 +218,6 @@ def agrupar_semanticamente(noticias: list[dict]) -> list[dict]:
             if j in usadas or candidata["fonte"] in fontes_no_grupo:
                 continue
 
-            # Agrupa dentro do mesmo âmbito (Brasil com Brasil, Mundo com Mundo)
             if candidata["ambito"] != base["ambito"]:
                 continue
 
@@ -214,10 +254,10 @@ Regras obrigatórias:
 1. "manchete_consolidada": Título jornalístico claro e neutro em português.
 2. "resumo_fato": Escreva um resumo direto e objetivo do acontecimento em 2 a 3 frases (o que aconteceu, onde, quem está envolvido e qual o impacto). NÃO explique a nota de confiabilidade e NÃO cite "segundo as fontes" neste campo.
 3. "nivel_confiabilidade":
-   - 85 a 100: Confirmado por 3 ou mais fontes sem contradições factuais.
-   - 65 a 84: Confirmado por 2 fontes sem contradições relevantes.
-   - 40 a 64: Apenas 1 fonte reportou ou faltam detalhes essenciais.
-   - 0 a 39: Contradições graves, tom sensacionalista ou ausência de base verificável.
+  - 85 a 100: Confirmado por 3 ou mais fontes sem contradições factuais.
+  - 65 a 84: Confirmado por 2 fontes sem contradições relevantes.
+  - 40 a 64: Apenas 1 fonte reportou ou faltam detalhes essenciais.
+  - 0 a 39: Contradições graves, tom sensacionalista ou ausência de base verificável.
 
 Relatos:
 {contexto}
@@ -237,37 +277,60 @@ Relatos:
 
 
 def executar_pipeline_sync():
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Coletando feeds Brasil e Mundo...")
-    noticias = coletar_e_vetorizar(limite_por_feed=12)
-    clusters = agrupar_semanticamente(noticias)
+    if ESTADO_COLETA["em_andamento"]:
+        return
 
-    # Garante processar os top 10 mais populares de Brasil e top 10 de Mundo
-    top_brasil = [c for c in clusters if c["ambito"] == "Brasil"][:10]
-    top_mundo = [c for c in clusters if c["ambito"] == "Mundo"][:10]
-    selecionados = top_brasil + top_mundo
+    atualizar_status("1/3 • Lendo feeds RSS", 0, len(FEEDS), "Iniciando coleta nos 13 portais...")
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Coletando feeds Brasil e Mundo...")
 
     novos = 0
-    for cluster in selecionados:
-        grupo = cluster["itens"]
-        links_ordenados = sorted(item["link"] for item in grupo)
-        evento_hash = hashlib.sha256("|".join(links_ordenados).encode()).hexdigest()
+    try:
+        noticias = coletar_e_vetorizar(limite_por_feed=12)
+        clusters = agrupar_semanticamente(noticias)
 
-        if evento_ja_processado(evento_hash):
-            continue
+        top_brasil = [c for c in clusters if c["ambito"] == "Brasil"][:10]
+        top_mundo = [c for c in clusters if c["ambito"] == "Mundo"][:10]
+        selecionados = top_brasil + top_mundo
 
-        try:
-            resultado = avaliar_grupo(grupo)
-            salvar_analise(
-                evento_hash,
-                cluster["ambito"],
-                cluster["score_popularidade"],
-                resultado,
+        pendentes = []
+        for cluster in selecionados:
+            grupo = cluster["itens"]
+            links_ordenados = sorted(item["link"] for item in grupo)
+            evento_hash = hashlib.sha256("|".join(links_ordenados).encode()).hexdigest()
+            if not evento_ja_processado(evento_hash):
+                pendentes.append((evento_hash, cluster))
+
+        total_pendentes = len(pendentes)
+        for idx, (evento_hash, cluster) in enumerate(pendentes, start=1):
+            restante = total_pendentes - idx
+            grupo = cluster["itens"]
+            manchete_preview = grupo[0]["titulo"][:65]
+            atualizar_status(
+                "3/3 • Resumindo com IA",
+                idx,
+                total_pendentes,
+                f"Evento {idx}/{total_pendentes} (faltam {restante}): {manchete_preview}...",
             )
-            novos += 1
-        except Exception as e:
-            print(f"[ERRO LLM] Falha ao avaliar grupo: {e}")
+            try:
+                resultado = avaliar_grupo(grupo)
+                salvar_analise(
+                    evento_hash,
+                    cluster["ambito"],
+                    cluster["score_popularidade"],
+                    resultado,
+                )
+                novos += 1
+            except Exception as e:
+                print(f"[ERRO LLM] Falha ao avaliar grupo: {e}")
 
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Ciclo finalizado. Novos eventos: {novos}")
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] Ciclo finalizado. Novos eventos: {novos}")
+    finally:
+        ESTADO_COLETA.update({
+            "em_andamento": False,
+            "etapa": "Concluído",
+            "percentual": 100,
+            "detalhe": f"Coleta finalizada! {novos} novo(s) evento(s) adicionado(s).",
+        })
 
 
 async def loop_agendado():
@@ -308,6 +371,11 @@ def _formatar_row(r) -> dict:
         "links": json.loads(r["links_json"]),
         "criado_em": r["criado_em"],
     }
+
+
+@app.get("/status-coleta")
+def obter_status_coleta():
+    return ESTADO_COLETA
 
 
 @app.get("/destaques")
@@ -368,9 +436,11 @@ def listar_noticias(
 
 
 @app.post("/atualizar")
-async def forcar_atualizacao():
-    await asyncio.to_thread(executar_pipeline_sync)
-    return {"status": "Ciclo de coleta concluído"}
+async def forcar_atualizacao(background_tasks: BackgroundTasks):
+    if ESTADO_COLETA["em_andamento"]:
+        return {"status": "Coleta já está em andamento"}
+    background_tasks.add_task(executar_pipeline_sync)
+    return {"status": "Coleta iniciada em segundo plano"}
 
 
 app.mount("/", StaticFiles(directory="static", html=True), name="static")
